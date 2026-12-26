@@ -36,8 +36,10 @@ class RecognitionTests(unittest.TestCase):
         )
 
         self.assertEqual(match["identity"], "Alice")
+        self.assertEqual(match["nearest_identity"], "Alice")
         self.assertEqual(match["status"], "Recognized")
         self.assertEqual(unknown["identity"], "Unknown")
+        self.assertEqual(unknown["nearest_identity"], "Alice")
         self.assertEqual(unknown["status"], "Unknown")
 
     def test_zero_threshold_does_not_divide_by_zero(self):
@@ -50,6 +52,31 @@ class RecognitionTests(unittest.TestCase):
         result = service.recognize_embedding(np.asarray([0.0, 0.0]), gallery)
         self.assertEqual(result["status"], "Recognized")
         self.assertEqual(result["confidence"], 100.0)
+
+    def test_fixed_point_four_threshold_accepts_inside_and_rejects_outside(self):
+        service = FaceService.__new__(FaceService)
+        service.threshold = 0.4
+        gallery = StubGallery(
+            ["Alice"],
+            {"Alice": np.asarray([[0.0, 0.0]], dtype=np.float64)},
+        )
+
+        clearly_inside = service.recognize_embedding(
+            np.asarray([0.2, 0.0], dtype=np.float64),
+            gallery,
+        )
+        at_threshold = service.recognize_embedding(
+            np.asarray([0.4, 0.0], dtype=np.float64),
+            gallery,
+        )
+        outside = service.recognize_embedding(
+            np.asarray([0.400001, 0.0], dtype=np.float64),
+            gallery,
+        )
+
+        self.assertEqual(clearly_inside["status"], "Recognized")
+        self.assertEqual(at_threshold["status"], "Recognized")
+        self.assertEqual(outside["status"], "Unknown")
 
 
 if __name__ == "__main__":

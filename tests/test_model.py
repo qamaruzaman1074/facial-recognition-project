@@ -1,18 +1,24 @@
+import tempfile
 import unittest
+from pathlib import Path
+from unittest.mock import patch
 
+import numpy as np
 import torch
+from PIL import Image
 
+from src.dataset import IdentityBatchSampler, image_transform
 from src.loss import triplet_loss
 from src.mining import mine_triplets
 from src.model import EmbeddingNetwork
-from src.train import select_threshold
+from src.train import load_training_validation_splits, select_threshold
 
 
 class ModelTests(unittest.TestCase):
     def test_embeddings_are_normalized(self):
         model = EmbeddingNetwork(embedding_dim=16).eval()
         with torch.inference_mode():
-            embeddings = model(torch.rand(3, 3, 64, 64))
+            embeddings = model(torch.rand(3, 3, 112, 112))
         self.assertEqual(tuple(embeddings.shape), (3, 16))
         torch.testing.assert_close(
             torch.linalg.vector_norm(embeddings, dim=1),
@@ -64,6 +70,61 @@ class ModelTests(unittest.TestCase):
         )
         self.assertAlmostEqual(threshold, 0.2)
         self.assertEqual(balanced_accuracy, 1.0)
+
+    def test_validation_threshold_tie_prefers_lower_false_accept_rate(self):
+        threshold, balanced_accuracy = select_threshold(
+            [0.1, 0.3, 0.2, 0.4],
+            [1, 1, 0, 0],
+        )
+
+        self.assertAlmostEqual(threshold, 0.1)
+        self.assertEqual(balanced_accuracy, 0.75)
+
+    def test_image_transform_resizes_and_normalizes_to_configured_range(self):
+        transform = image_transform(112)
+        tensor = transform(Image.fromarray(np.zeros((16, 16, 3), dtype=np.uint8)))
+
+        self.assertEqual(tuple(tensor.shape), (3, 112, 112))
+        torch.testing.assert_close(tensor, torch.full_like(tensor, -1.0))
+
+    def test_sampler_falls_back_to_available_identity_images(self):
+        class DatasetStub:
+            indices_by_identity = {
+                0: [0, 1],
+                1: [2, 3],
+                2: [4, 5, 6],
+            }
+
+            def __len__(self):
+                return 7
+
+        sampler = IdentityBatchSampler(
+            DatasetStub(),
+            identities_per_batch=2,
+            images_per_identity=3,
+            batches_per_epoch=1,
+        )
+
+        self.assertEqual(sampler.images_per_identity, 2)
+        self.assertEqual(len(next(iter(sampler))), 4)
+
+    def test_training_split_loader_does_not_require_devtest_files(self):
+        with tempfile.TemporaryDirectory() as directory:
+            split_dir = Path(directory)
+            (split_dir / "peopleTrain.csv").write_text(
+                "name,images\nTrainPerson,2\n",
+                encoding="utf-8",
+            )
+            (split_dir / "peopleValidation.csv").write_text(
+                "name,images\nValidationPerson,2\n",
+                encoding="utf-8",
+            )
+
+            with patch("src.train.SPLITS_DIR", split_dir):
+                training, validation = load_training_validation_splits()
+
+        self.assertEqual(training.iloc[0]["name"], "TrainPerson")
+        self.assertEqual(validation.iloc[0]["name"], "ValidationPerson")
 
 
 if __name__ == "__main__":

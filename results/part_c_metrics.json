@@ -2,31 +2,32 @@
   "test_split": "matchpairsDevTest.csv and mismatchpairsDevTest.csv",
   "test_pairs": 1000,
   "test_identities": 963,
-  "threshold_from_validation_config": 0.5763278007507324,
-  "decision_rule": "Recognized when distance <= validation threshold; else Unknown",
-  "threshold_selection_split": "identity-wise validation holdout from peopleDevTrain.csv",
+  "model_fingerprint": "827da0aec1ec9d1798348cc391696fdb0f9458195ccac15a6b16e48aa517efaf",
+  "recognition_threshold": 0.4,
+  "decision_rule": "Recognized when distance <= configured threshold; else Unknown",
+  "threshold_source": "fixed configured threshold; not selected on test data",
   "accuracy": 0.616,
   "balanced_accuracy": 0.616,
-  "precision": 0.6111111111111112,
-  "recall": 0.638,
-  "f1_score": 0.62426614481409,
-  "roc_auc": 0.657996,
-  "false_accept_rate": 0.406,
-  "false_reject_rate": 0.362,
-  "equal_error_rate": 0.38699999999999996,
-  "unknown_predictions": 478,
+  "precision": 0.7416666666666667,
+  "recall": 0.356,
+  "f1_score": 0.4810810810810811,
+  "roc_auc": 0.7590399999999999,
+  "false_accept_rate": 0.124,
+  "false_reject_rate": 0.644,
+  "equal_error_rate": 0.30500000000000005,
+  "unknown_predictions": 760,
   "confusion_matrix_labels": [
     "Unknown/impostor",
     "Recognized/genuine"
   ],
   "confusion_matrix": [
     [
-      297,
-      203
+      438,
+      62
     ],
     [
-      181,
-      319
+      322,
+      178
     ]
   ]
 }

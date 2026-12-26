@@ -11,6 +11,13 @@
   let enrollmentCameraStream = null;
   let enrollmentAngleIndex = 0;
   let enrollmentAngleFiles = [null, null, null, null, null];
+  let selectedLfwIdentity = null;
+  let selectedLfwImageNumbers = new Set();
+  let lfwImageOffset = 0;
+  let lfwImageTotal = 0;
+  let lfwSearchTimer = null;
+  let lfwSearchRequest = 0;
+  const LFW_PAGE_SIZE = 12;
   let cameraStream = null;
   let socket = null;
   let cameraTimer = null;
@@ -80,7 +87,7 @@
       video: "Video Recognition", enroll: "Face Enrollment", gallery: "Face Gallery"
     }[section];
     $("#pageTitle").text(title || "Dashboard");
-    $(".sidebar").removeClass("open");
+    setSidebarOpen(false);
     if (section !== "webcam" && cameraStream) stopCamera();
     if (section !== "enroll" && enrollmentCameraStream) stopEnrollmentCamera();
     if (section === "gallery") loadGallery();
@@ -90,7 +97,33 @@
     event.preventDefault();
     navigate($(this).attr("data-section"));
   });
-  $("#mobileMenu").on("click", () => $(".sidebar").toggleClass("open"));
+
+  function setSidebarOpen(open) {
+    const sidebar = document.getElementById("sidebar");
+    const mobile = window.matchMedia("(max-width: 991px)").matches;
+    const isOpen = mobile && open;
+    sidebar.classList.toggle("open", isOpen);
+    sidebar.inert = mobile && !isOpen;
+    sidebar.setAttribute("aria-hidden", String(mobile && !isOpen));
+    $("#mobileMenu")
+      .attr("aria-expanded", String(isOpen))
+      .attr("aria-label", isOpen ? "Close navigation menu" : "Open navigation menu");
+  }
+
+  setSidebarOpen(false);
+  $("#mobileMenu").on("click", () => {
+    const isOpen = $("#mobileMenu").attr("aria-expanded") === "true";
+    setSidebarOpen(!isOpen);
+  });
+  $(document).on("keydown", (event) => {
+    if (event.key === "Escape" && $("#mobileMenu").attr("aria-expanded") === "true") {
+      setSidebarOpen(false);
+      $("#mobileMenu").trigger("focus");
+    }
+  });
+  window.addEventListener("resize", () => {
+    setSidebarOpen($("#mobileMenu").attr("aria-expanded") === "true");
+  });
 
   function setButtonLoading($button, loading, text) {
     if (loading) {
@@ -110,27 +143,34 @@
   }
 
   function confidenceLabel(face) {
-    if (face.status === "Recognized") return "Match confidence";
-    return "Unknown distance score";
+    return "Similarity score";
   }
 
   function renderConfidence(face) {
     const recognized = face.status === "Recognized";
     const confidence = Number(face.confidence || 0);
     const identity = face.identity || "Unknown";
+    const nearestIdentity = face.nearest_identity || "No enrolled candidate";
     return `
       <div class="result-card">
         <div class="result-card-header">
-          <div><strong>${escapeHtml(identity)}</strong><div class="text-muted small">Distance: ${distanceText(face.distance)}</div></div>
-          <span class="status-pill ${recognized ? "recognized" : "unknown"}">${recognized ? "Known" : "Unknown"}</span>
+          <div><strong>Result: ${escapeHtml(identity)}</strong><div class="text-muted small">Nearest identity: ${escapeHtml(nearestIdentity)}<br>Distance: ${distanceText(face.distance)}</div></div>
+          <span class="status-pill ${recognized ? "recognized" : "unknown"}">${recognized ? "Recognized" : "Unknown"}</span>
         </div>
         <div class="match-meter">
           <div class="meter-label"><span>${confidenceLabel(face)}</span><strong>${confidence.toFixed(1)}%</strong></div>
           <div class="meter-track"><div class="meter-fill ${recognized ? "" : "unknown"}" style="width:${Math.max(0, Math.min(100, confidence))}%"></div></div>
         </div>
         ${recognized ? "" : `<div class="unknown-alert"><i class="bi bi-exclamation-triangle-fill"></i> Unknown Person Alert: no enrolled identity matched the threshold.</div>`}
-        <div class="score-note">Distance-derived match score, not a calibrated probability.</div>
+        <div class="score-note">Distance-derived similarity score; this is not a verified probability.</div>
       </div>`;
+  }
+
+  function faceOverlayLabel(face) {
+    const result = face.status === "Recognized" ? face.identity : "Unknown";
+    const nearest = face.nearest_identity ? ` · nearest ${face.nearest_identity}` : "";
+    const distance = face.distance == null ? "N/A" : Number(face.distance).toFixed(3);
+    return `${result}${nearest} · d=${distance}`;
   }
 
   function drawImageWithBoxes(canvas, file, boxes) {
@@ -146,7 +186,7 @@
         context.fillStyle = context.strokeStyle;
         context.lineWidth = Math.max(2, canvas.width / 250);
         context.strokeRect(box.x, box.y, box.width, box.height);
-        const label = `${face.identity || "Unknown"} ${Number(face.confidence || 0).toFixed(1)}%`;
+        const label = faceOverlayLabel(face);
         context.font = `${Math.max(14, canvas.width / 35)}px Arial`;
         const textWidth = context.measureText(label).width + 14;
         context.fillRect(box.x, Math.max(0, box.y - 28), textWidth, 28);
@@ -213,7 +253,7 @@
       context.lineWidth = 3;
       context.strokeRect(box.x, box.y, box.width, box.height);
       context.font = "16px Arial";
-      const label = `${face.identity || "Unknown"} ${Number(face.confidence || 0).toFixed(1)}%`;
+      const label = faceOverlayLabel(face);
       context.fillRect(box.x, Math.max(0, box.y - 26), context.measureText(label).width + 12, 26);
       context.fillStyle = "#fff";
       context.fillText(label, box.x + 6, Math.max(17, box.y - 7));
@@ -237,6 +277,7 @@
       $("#startCamera").prop("disabled", true);
       $("#stopCamera").prop("disabled", false);
       $(".live-indicator").addClass("active");
+      $("#cameraLiveText").text("Camera live");
       openWebcamSocket();
     } catch (error) {
       showAlert(error.name === "NotAllowedError" ? "Camera permission was denied." : "Could not start the camera.", "danger");
@@ -307,6 +348,7 @@
     $("#startCamera").prop("disabled", false);
     $("#stopCamera").prop("disabled", true);
     $(".live-indicator").removeClass("active");
+    $("#cameraLiveText").text("Camera idle");
     $("#webcamFps").text("0");
     $("#webcamLatency").text("0 ms");
     clearWebcamOverlay();
@@ -613,6 +655,141 @@
     } finally {
       setButtonLoading($(this), false, "Enroll Identity");
       $(this).prop("disabled", true);
+    }
+  });
+
+  function updateLfwEnrollButton() {
+    $("#lfwEnrollButton").prop(
+      "disabled",
+      !selectedLfwIdentity
+        || selectedLfwImageNumbers.size === 0
+        || selectedLfwImageNumbers.size > 50
+    );
+    $("#lfwEnrollmentStatus").text(
+      selectedLfwIdentity
+        ? `${selectedLfwImageNumbers.size} image(s) selected.`
+        : ""
+    );
+  }
+
+  async function loadLfwImages(identity, reset) {
+    if (reset) {
+      selectedLfwImageNumbers = new Set();
+      lfwImageOffset = 0;
+      lfwImageTotal = 0;
+      $("#lfwImageGrid").empty();
+    }
+    const page = await apiRequest(
+      `/lfw/identities/${encodeURIComponent(identity)}/images?offset=${lfwImageOffset}&limit=${LFW_PAGE_SIZE}`
+    );
+    lfwImageTotal = page.total;
+    page.images.forEach((image) => {
+      selectedLfwImageNumbers.add(image.image_number);
+      $("#lfwImageGrid").append(`
+        <label class="lfw-image-card">
+          <input class="lfw-image-checkbox" type="checkbox" value="${image.image_number}" checked>
+          <img src="${API_URL}${escapeHtml(image.url)}" alt="${escapeHtml(image.filename)}" loading="lazy">
+          <span>${escapeHtml(image.filename)}</span>
+        </label>
+      `);
+    });
+    lfwImageOffset += page.images.length;
+    $("#lfwSelectedIdentity").text(
+      `${identity}: showing ${lfwImageOffset} of ${lfwImageTotal} images.`
+    );
+    $("#lfwLoadMore").toggleClass("d-none", lfwImageOffset >= lfwImageTotal);
+    updateLfwEnrollButton();
+  }
+
+  $("#lfwIdentitySearch").on("input", function () {
+    const query = $(this).val().trim();
+    const requestId = ++lfwSearchRequest;
+    clearTimeout(lfwSearchTimer);
+    selectedLfwIdentity = null;
+    selectedLfwImageNumbers = new Set();
+    $("#lfwIdentityResults, #lfwImageGrid, #lfwSelectedIdentity").empty();
+    $("#lfwLoadMore").addClass("d-none");
+    updateLfwEnrollButton();
+    if (query.length < 2) return;
+
+    lfwSearchTimer = setTimeout(async () => {
+      try {
+        const result = await apiRequest(
+          `/lfw/identities?query=${encodeURIComponent(query)}&limit=20`
+        );
+        if (requestId !== lfwSearchRequest) return;
+        if (!result.identities.length) {
+          $("#lfwIdentityResults").text("No matching LFW identities found.");
+          return;
+        }
+        $("#lfwIdentityResults").html(result.identities.map((item) => `
+          <button class="secondary-button lfw-identity-option" type="button" data-identity="${encodeURIComponent(item.identity)}">
+            <span>${escapeHtml(item.identity)}</span><span>${item.image_count} images</span>
+          </button>
+        `).join(""));
+      } catch (error) {
+        if (requestId === lfwSearchRequest) {
+          $("#lfwIdentityResults").text(error.message);
+        }
+      }
+    }, 250);
+  });
+
+  $(document).on("click", ".lfw-identity-option", async function () {
+    selectedLfwIdentity = decodeURIComponent($(this).attr("data-identity"));
+    $("#lfwIdentityResults").empty();
+    try {
+      await loadLfwImages(selectedLfwIdentity, true);
+    } catch (error) {
+      selectedLfwIdentity = null;
+      $("#lfwSelectedIdentity").text(error.message);
+      updateLfwEnrollButton();
+    }
+  });
+
+  $(document).on("change", ".lfw-image-checkbox", function () {
+    const imageNumber = Number($(this).val());
+    if (this.checked) selectedLfwImageNumbers.add(imageNumber);
+    else selectedLfwImageNumbers.delete(imageNumber);
+    updateLfwEnrollButton();
+  });
+
+  $("#lfwLoadMore").on("click", async function () {
+    if (!selectedLfwIdentity) return;
+    try {
+      await loadLfwImages(selectedLfwIdentity, false);
+    } catch (error) {
+      showAlert(error.message, "danger");
+    }
+  });
+
+  $("#lfwEnrollButton").on("click", async function () {
+    if (!selectedLfwIdentity || !selectedLfwImageNumbers.size) return;
+    const identity = selectedLfwIdentity;
+    const $button = $(this);
+    setButtonLoading($button, true, "Enrolling LFW images...");
+    try {
+      const result = await apiRequest(
+        `/gallery/lfw/${encodeURIComponent(identity)}`,
+        {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({
+            image_numbers: Array.from(selectedLfwImageNumbers).sort((a, b) => a - b)
+          })
+        }
+      );
+      selectedLfwImageNumbers.clear();
+      $("#lfwImageGrid .lfw-image-checkbox").prop("checked", false);
+      updateLfwEnrollButton();
+      toast(`Enrolled ${result.added_images} LFW image(s) for ${result.identity}.`, "success");
+      loadGallery();
+    } catch (error) {
+      showAlert(error.message, "danger");
+      toast(error.message, "danger");
+    } finally {
+      setButtonLoading($button, false, "Enroll selected LFW images");
+      updateLfwEnrollButton();
     }
   });
 

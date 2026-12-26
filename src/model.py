@@ -1,28 +1,26 @@
-import torch
 import torch.nn as nn
 import torch.nn.functional as F
-
-from src.loss import TRIPLET_MARGIN, triplet_loss
+from torchvision.models import resnet18
 
 
 class EmbeddingNetwork(nn.Module):
-    def __init__(self, embedding_dim=128):
-        super().__init__()
+    """ResNet-18 trained from scratch, adapted for 112x112 aligned faces."""
 
-        self.features = nn.Sequential(
-            nn.Conv2d(3, 32, kernel_size=3, padding=1),
-            nn.ReLU(),
-            nn.MaxPool2d(2),
-            nn.Conv2d(32, 64, kernel_size=3, padding=1),
-            nn.ReLU(),
-            nn.MaxPool2d(2),
-            nn.Conv2d(64, 128, kernel_size=3, padding=1),
-            nn.ReLU(),
-            nn.AdaptiveAvgPool2d((1, 1)),
+    ARCHITECTURE = "resnet18_arcface_scratch_v1"
+
+    def __init__(self, embedding_dim=128, architecture=ARCHITECTURE):
+        super().__init__()
+        if architecture != self.ARCHITECTURE:
+            raise ValueError(f"Unsupported embedding architecture: {architecture}")
+        backbone = resnet18(weights=None)
+        backbone.conv1 = nn.Conv2d(3, 64, 3, stride=1, padding=1, bias=False)
+        backbone.fc = nn.Sequential(
+            nn.Dropout(0.3),
+            nn.Linear(512, embedding_dim),
+            nn.BatchNorm1d(embedding_dim),
         )
-        self.embedding = nn.Linear(128, embedding_dim)
+        self.backbone = backbone
 
     def forward(self, images):
-        features = self.features(images).flatten(start_dim=1)
-        embeddings = self.embedding(features)
-        return F.normalize(embeddings, p=2, dim=1)
+        # Inputs are in [0, 1]; scale to [-1, 1] here so every caller matches.
+        return F.normalize(self.backbone(images * 2 - 1), p=2, dim=1)

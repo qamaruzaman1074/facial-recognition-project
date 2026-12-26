@@ -12,7 +12,7 @@ from PIL import Image
 PROJECT_DIR = Path(__file__).resolve().parents[1]
 DATASET_DIR = PROJECT_DIR / "data" / "lfw"
 SPLITS_DIR = DATASET_DIR / "splits"
-IMAGE_DIR = DATASET_DIR / "lfw-deepfunneled"
+IMAGE_DIR = DATASET_DIR / "aligned"
 PLOTS_DIR = PROJECT_DIR / "results" / "plots"
 
 

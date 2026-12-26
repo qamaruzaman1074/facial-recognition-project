@@ -3,7 +3,7 @@
 import torch
 import torch.nn.functional as F
 
-TRIPLET_MARGIN = 0.2
+TRIPLET_MARGIN = 0.3
 
 
 def triplet_loss(anchor, positive, negative, margin=TRIPLET_MARGIN, reduction="mean"):

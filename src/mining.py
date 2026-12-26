@@ -2,11 +2,18 @@
 
 import torch
 
+from src.loss import TRIPLET_MARGIN
+
 
 MINING_STRATEGIES = ("easy", "semi-hard", "hard")
 
 
-def mine_triplets(embeddings, labels, margin=0.2, strategy="semi-hard"):
+def mine_triplets(
+    embeddings,
+    labels,
+    margin=TRIPLET_MARGIN,
+    strategy="semi-hard",
+):
     """Return (anchor, positive, negative) row indices for a labeled batch.
 
     Semi-hard mining falls back to the nearest hard negative for an anchor

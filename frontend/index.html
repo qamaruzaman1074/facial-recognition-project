@@ -9,7 +9,7 @@
   <link href="css/styles.css" rel="stylesheet">
 </head>
 <body>
-  <aside class="sidebar">
+  <aside id="sidebar" class="sidebar" aria-label="Primary navigation">
     <a class="brand" href="#dashboard" data-section="dashboard">
       <span class="brand-mark"><img src="assets/logo.png" alt="IDentix AI face scan logo"></span>
       <span>IDentix <strong>AI</strong></span>
@@ -30,7 +30,7 @@
 
   <main class="main-content">
     <header class="topbar">
-      <button id="mobileMenu" class="icon-button d-lg-none" type="button"><i class="bi bi-list"></i></button>
+      <button id="mobileMenu" class="icon-button d-lg-none" type="button" aria-label="Open navigation menu" aria-controls="sidebar" aria-expanded="false"><i class="bi bi-list"></i></button>
       <div>
         <p class="eyebrow">IDentix AI</p>
         <h1 id="pageTitle">Dashboard</h1>
@@ -107,7 +107,7 @@
       <div class="workspace-grid webcam-grid">
         <article class="panel video-panel">
           <div class="video-toolbar">
-            <div class="live-indicator"><span></span> Camera live</div>
+            <div class="live-indicator"><span></span><span id="cameraLiveText">Camera idle</span></div>
             <div class="video-metrics"><span>FPS <strong id="webcamFps">0</strong></span><span>Latency <strong id="webcamLatency">0 ms</strong></span></div>
           </div>
           <div class="camera-wrap">
@@ -203,6 +203,21 @@
           </div>
 
           <button id="enrollButton" class="primary-button w-100 mt-3" disabled><i class="bi bi-person-check"></i> Enroll Identity</button>
+
+          <div class="lfw-enrollment-section">
+            <h4><i class="bi bi-database"></i> Enroll from the LFW dataset</h4>
+            <p class="text-muted small">Search the local LFW identities, choose several images, and enroll them with the same face pipeline used for recognition.</p>
+            <label class="form-label" for="lfwIdentitySearch">Search LFW identities</label>
+            <input id="lfwIdentitySearch" class="form-control" type="search" placeholder="Type at least two characters">
+            <div id="lfwIdentityResults" class="lfw-identity-results" role="listbox" aria-label="LFW identity search results"></div>
+            <div id="lfwSelectedIdentity" class="text-muted small mt-2"></div>
+            <div id="lfwImageGrid" class="lfw-image-grid"></div>
+            <div class="d-flex flex-wrap gap-2 mt-3">
+              <button id="lfwLoadMore" class="secondary-button d-none" type="button">Load more images</button>
+              <button id="lfwEnrollButton" class="secondary-button" type="button" disabled>Enroll selected LFW images</button>
+            </div>
+            <div id="lfwEnrollmentStatus" class="small mt-2" role="status" aria-live="polite"></div>
+          </div>
         </article>
         <article class="panel">
           <h3><i class="bi bi-shield-check"></i> Enrollment guidance</h3>

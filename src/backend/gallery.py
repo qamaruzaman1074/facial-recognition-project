@@ -47,6 +47,10 @@ class Gallery:
 
     def get_embeddings(self, name):
         name = self.normalize_name(name)
+        if getattr(self, "active_model_fingerprint", None) is not None:
+            identity = self.metadata["identities"].get(name, {})
+            if identity.get("model_fingerprint") != self.active_model_fingerprint:
+                return None
         indexes = [
             index for index, stored_name in enumerate(self.names)
             if stored_name == name
@@ -66,15 +70,81 @@ class Gallery:
             })
         return summaries
 
-    def enroll(self, name, embedding, image_file_name=None):
+    def prune_stale_embeddings(self, active_model_fingerprint):
+        if not active_model_fingerprint:
+            raise ValueError("An active model fingerprint is required.")
+        stale_names = {
+            name
+            for name, identity in self.metadata["identities"].items()
+            if identity.get("model_fingerprint") != active_model_fingerprint
+        }
+        stale_embedding_count = sum(
+            name in stale_names
+            for name in self.names
+        )
+        if not stale_names:
+            return {
+                "status": "unchanged",
+                "identities_removed": 0,
+                "embeddings_removed": 0,
+            }
+
+        keep_indexes = [
+            index
+            for index, name in enumerate(self.names)
+            if name not in stale_names
+        ]
+        self.names = [self.names[index] for index in keep_indexes]
+        self.embeddings = self.embeddings[keep_indexes]
+        for name in stale_names:
+            del self.metadata["identities"][name]
+        self.save()
+        return {
+            "status": "pruned",
+            "identities_removed": len(stale_names),
+            "embeddings_removed": stale_embedding_count,
+        }
+
+    def enroll(
+        self,
+        name,
+        embedding,
+        image_file_name=None,
+        model_fingerprint=None,
+    ):
         name = self.normalize_name(name)
         embedding = np.asarray(embedding, dtype=np.float32).reshape(1, -1)
 
-        if name not in self.metadata["identities"]:
+        identity = self.metadata["identities"].get(name)
+        if model_fingerprint is not None and (
+            identity is None
+            or identity.get("model_fingerprint") != model_fingerprint
+        ):
+            keep_indexes = [
+                index for index, stored_name in enumerate(self.names)
+                if stored_name != name
+            ]
+            self.names = [self.names[index] for index in keep_indexes]
+            if keep_indexes:
+                self.embeddings = self.embeddings[keep_indexes]
+            else:
+                self.embeddings = np.empty(
+                    (0, embedding.shape[1]),
+                    dtype=np.float32,
+                )
+            identity = {
+                "image_files": [],
+                "embedding_count": 0,
+                "model_fingerprint": model_fingerprint,
+            }
+            self.metadata["identities"][name] = identity
+        elif identity is None:
             self.metadata["identities"][name] = {
                 "image_files": [],
                 "embedding_count": 0,
+                "model_fingerprint": model_fingerprint,
             }
+            identity = self.metadata["identities"][name]
 
         if len(self.embeddings) == 0:
             self.embeddings = embedding
@@ -84,7 +154,6 @@ class Gallery:
             self.embeddings = np.vstack([self.embeddings, embedding])
         self.names.append(name)
 
-        identity = self.metadata["identities"][name]
         identity["embedding_count"] = identity.get("embedding_count", 0) + 1
         if image_file_name:
             identity["image_files"].append(image_file_name)

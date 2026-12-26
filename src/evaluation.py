@@ -10,7 +10,6 @@ import matplotlib.pyplot as plt
 import numpy as np
 import pandas as pd
 import torch
-from PIL import Image
 from sklearn.decomposition import PCA
 from sklearn.metrics import (
     ConfusionMatrixDisplay,
@@ -24,7 +23,10 @@ from sklearn.metrics import (
     roc_curve,
 )
 from torch.utils.data import DataLoader
+from PIL import Image
 
+from src.align import ALIGNMENT_PIPELINE_ID
+from src.checkpoint import load_checkpoint_bundle
 from src.dataset import (
     VerificationPairDataset,
     image_path,
@@ -63,13 +65,20 @@ def verify_independent_test(pair_identities):
     return test_ids
 
 
-def embed_test_examples(model, device, identity_names, image_size, max_identities=20):
+def embed_test_examples(
+    model,
+    device,
+    identity_names,
+    image_size,
+    normalization,
+    max_identities=20,
+):
     people = pd.read_csv(SPLITS_DIR / "peopleDevTest.csv")
     image_counts = dict(zip(people["name"], people["images"]))
     selected_people = sorted(
         name for name in identity_names if int(image_counts.get(name, 0)) >= 2
     )[:max_identities]
-    transform = image_transform(image_size)
+    transform = image_transform(image_size, normalization=normalization)
     images = []
     labels = []
     with torch.inference_mode():
@@ -78,8 +87,9 @@ def embed_test_examples(model, device, identity_names, image_size, max_identitie
                 path = image_path(IMAGE_DIR, person, number)
                 if not path.is_file():
                     continue
-                with Image.open(path) as image:
-                    tensor = transform(image.convert("RGB")).unsqueeze(0).to(device)
+                with Image.open(path) as source_image:
+                    image = source_image.convert("RGB")
+                tensor = transform(image).unsqueeze(0).to(device)
                 images.append(model(tensor).cpu().numpy()[0])
                 labels.append(person)
     if len(images) < 3 or len(set(labels)) < 2:
@@ -88,8 +98,18 @@ def embed_test_examples(model, device, identity_names, image_size, max_identitie
     return points, labels
 
 
-def save_evaluation_plots(labels, distances, predictions, threshold, auc, model, device,
-                          test_identities, image_size):
+def save_evaluation_plots(
+    labels,
+    distances,
+    predictions,
+    threshold,
+    auc,
+    model,
+    device,
+    test_identities,
+    image_size,
+    normalization,
+):
     PLOTS_DIR.mkdir(parents=True, exist_ok=True)
     matrix = confusion_matrix(labels, predictions, labels=[0, 1])
     display = ConfusionMatrixDisplay(
@@ -128,7 +148,7 @@ def save_evaluation_plots(labels, distances, predictions, threshold, auc, model,
         threshold,
         color="red",
         linestyle="--",
-        label=f"Validation threshold = {threshold:.4f}",
+        label=f"Configured threshold = {threshold:.4f}",
     )
     axis.set(
         xlabel="Euclidean embedding distance",
@@ -145,6 +165,7 @@ def save_evaluation_plots(labels, distances, predictions, threshold, auc, model,
         device,
         test_identities,
         image_size,
+        normalization,
     )
     figure, axis = plt.subplots(figsize=(9, 7))
     for person in sorted(set(embedding_labels)):
@@ -167,10 +188,22 @@ def main():
             "Train the model first; models/best_model.pth and models/config.json "
             "are both required."
         )
-    with CONFIG_PATH.open(encoding="utf-8") as file:
-        config = json.load(file)
-    for key in ("embedding_dim", "input_size", "recognition_threshold",
-                "validation_fraction", "split_random_state"):
+    state_dict, config, checkpoint_metadata = load_checkpoint_bundle(
+        WEIGHTS_PATH,
+        CONFIG_PATH,
+        expected_architecture=EmbeddingNetwork.ARCHITECTURE,
+        expected_pipeline_id=ALIGNMENT_PIPELINE_ID,
+    )
+    fingerprint = checkpoint_metadata["model_fingerprint"]
+    for key in (
+        "architecture",
+        "embedding_dim",
+        "input_size",
+        "normalization",
+        "recognition_threshold",
+        "validation_fraction",
+        "split_random_state",
+    ):
         if key not in config:
             raise ValueError(f"Model configuration is missing required field {key!r}.")
 
@@ -194,14 +227,18 @@ def main():
     device = torch.device("cuda" if torch.cuda.is_available() else "cpu")
     if device.type == "cpu":
         torch.set_num_threads(min(4, torch.get_num_threads()))
-    model = EmbeddingNetwork(embedding_dim=config["embedding_dim"]).to(device)
-    model.load_state_dict(
-        torch.load(WEIGHTS_PATH, map_location=device, weights_only=True)
-    )
+    model = EmbeddingNetwork(
+        embedding_dim=config["embedding_dim"],
+        architecture=config["architecture"],
+    ).to(device)
+    model.load_state_dict(state_dict, strict=True)
     model.eval()
     dataset = VerificationPairDataset(
         pairs,
-        image_transform(config["input_size"][0]),
+        image_transform(
+            config["input_size"][0],
+            normalization=config["normalization"],
+        ),
     )
     loader = DataLoader(
         dataset,
@@ -239,9 +276,10 @@ def main():
         "test_split": "matchpairsDevTest.csv and mismatchpairsDevTest.csv",
         "test_pairs": len(labels),
         "test_identities": len(pair_identities),
-        "threshold_from_validation_config": threshold,
-        "decision_rule": "Recognized when distance <= validation threshold; else Unknown",
-        "threshold_selection_split": "identity-wise validation holdout from peopleDevTrain.csv",
+        "model_fingerprint": fingerprint,
+        "recognition_threshold": threshold,
+        "decision_rule": "Recognized when distance <= configured threshold; else Unknown",
+        "threshold_source": config["threshold_selection"],
         "accuracy": float(accuracy_score(labels, predictions)),
         "balanced_accuracy": float(balanced_accuracy_score(labels, predictions)),
         "precision": float(precision_score(labels, predictions, zero_division=0)),
@@ -270,9 +308,10 @@ def main():
         device,
         test_identities,
         config["input_size"][0],
+        normalization=config["normalization"],
     )
 
-    print(f"Validation-selected threshold: {threshold:.6f}")
+    print(f"Configured recognition threshold: {threshold:.6f}")
     print(f"Accuracy: {metrics['accuracy']:.4f}")
     print(f"Balanced accuracy: {metrics['balanced_accuracy']:.4f}")
     print(f"ROC-AUC: {roc_auc:.4f}; EER: {eer:.4f}")

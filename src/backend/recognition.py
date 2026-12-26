@@ -3,66 +3,50 @@ import cv2
 import numpy as np
 import torch
 from PIL import Image
-from torchvision.transforms import Compose, Resize, ToTensor
 
-from src.backend.utils import project_root
+from src.align import ALIGNMENT_PIPELINE_ID, Aligner
+from src.checkpoint import load_checkpoint_bundle
+from src.dataset import image_transform
 from src.model import EmbeddingNetwork
 
 
 class FaceService:
     def __init__(self, weights_path, config_path, device=None):
-        import json
-
-        with config_path.open("r", encoding="utf-8") as file:
-            self.config = json.load(file)
-
         self.device = device or torch.device(
             "cuda" if torch.cuda.is_available() else "cpu"
         )
-        self.model = EmbeddingNetwork(
-            embedding_dim=self.config["embedding_dim"]
-        ).to(self.device)
-        self.model.load_state_dict(
-            torch.load(weights_path, map_location=self.device, weights_only=True)
+        state_dict, self.config, metadata = load_checkpoint_bundle(
+            weights_path,
+            config_path,
+            expected_architecture=EmbeddingNetwork.ARCHITECTURE,
+            expected_pipeline_id=ALIGNMENT_PIPELINE_ID,
+            map_location=self.device,
         )
+        required_fields = (
+            "input_size",
+            "normalization",
+            "recognition_threshold",
+        )
+        missing_fields = [field for field in required_fields if field not in self.config]
+        if missing_fields:
+            raise ValueError(
+                "Model configuration is missing required fields: "
+                + ", ".join(missing_fields)
+            )
+        self.model_fingerprint = metadata["model_fingerprint"]
+        self.model = EmbeddingNetwork(
+            embedding_dim=self.config["embedding_dim"],
+            architecture=self.config["architecture"],
+        ).to(self.device)
+        self.model.load_state_dict(state_dict, strict=True)
         self.model.eval()
 
-        size = tuple(self.config["input_size"])
-        self.transform = Compose([Resize(size), ToTensor()])
+        self.transform = image_transform(
+            self.config["input_size"][0],
+            normalization=self.config["normalization"],
+        )
         self.threshold = float(self.config["recognition_threshold"])
-
-        cascade_path = cv2.data.haarcascades + "haarcascade_frontalface_default.xml"
-        yunet_path = project_root() / "models" / "face_detection_yunet_2023mar.onnx"
-        self.detector = None
-        self.detector_type = None
-
-        if hasattr(cv2, "CascadeClassifier"):
-            detector = cv2.CascadeClassifier(cascade_path)
-            if not detector.empty():
-                self.detector = detector
-                self.detector_type = "haar"
-
-        if self.detector is None:
-            if not hasattr(cv2, "FaceDetectorYN_create"):
-                raise RuntimeError(
-                    "No supported OpenCV face detector is available. "
-                    "Install opencv-python==4.11.0.86."
-                )
-            if not yunet_path.exists():
-                raise RuntimeError(
-                    "YuNet face-detector model is missing: "
-                    f"{yunet_path}"
-                )
-            self.detector = cv2.FaceDetectorYN_create(
-                str(yunet_path),
-                "",
-                (320, 320),
-                0.6,
-                0.3,
-                5000,
-                0,
-            )
-            self.detector_type = "yunet"
+        self.aligner = Aligner()
 
     def decode_image(self, image_bytes):
         image_array = np.frombuffer(image_bytes, dtype=np.uint8)
@@ -75,65 +59,61 @@ class FaceService:
         if image is None or image.size == 0:
             return []
 
-        gray = cv2.cvtColor(image, cv2.COLOR_BGR2GRAY)
-        gray = cv2.equalizeHist(gray)
-        if self.detector_type == "haar":
-            boxes = self.detector.detectMultiScale(
-                gray,
-                scaleFactor=1.1,
-                minNeighbors=5,
-                minSize=(30, 30),
-            )
-            return [tuple(map(int, box)) for box in boxes]
+        return self.aligner.detect_faces(image)
 
-        height, width = image.shape[:2]
-        self.detector.setInputSize((width, height))
-        _, detections = self.detector.detect(image)
-        if detections is None:
-            return []
-        boxes = []
-        for detection in detections:
-            x, y, detected_width, detected_height = detection[:4]
-            boxes.append((
-                max(0, int(x)),
-                max(0, int(y)),
-                max(0, int(detected_width)),
-                max(0, int(detected_height)),
-            ))
-        return boxes
+    def _face_crop(self, image, box):
+        aligned = self.aligner.align(image, box)
+        if aligned is None:
+            x, y, width, height = (int(value) for value in box)
+            image_height, image_width = image.shape[:2]
+            left = max(0, x)
+            top = max(0, y)
+            right = min(image_width, x + width)
+            bottom = min(image_height, y + height)
+            face = image[top:bottom, left:right]
+            if face.size == 0:
+                raise ValueError("A detected face has no usable pixels.")
+            aligned = cv2.resize(
+                face,
+                (self.config["input_size"][1], self.config["input_size"][0]),
+            )
+        return Image.fromarray(cv2.cvtColor(aligned, cv2.COLOR_BGR2RGB))
 
     def preprocess_face(self, image, box):
-        x, y, width, height = box
-        height_limit = image.shape[0]
-        width_limit = image.shape[1]
-        x = max(0, x)
-        y = max(0, y)
-        right = min(width_limit, x + width)
-        bottom = min(height_limit, y + height)
-        face = image[y:bottom, x:right]
-        if face.size == 0:
-            raise ValueError("A detected face has no usable pixels.")
-
-        rgb = cv2.cvtColor(face, cv2.COLOR_BGR2RGB)
-        pil_image = Image.fromarray(rgb)
-        tensor = self.transform(pil_image).unsqueeze(0)
-        return tensor
+        cropped = self._face_crop(image, box)
+        return self.transform(cropped).unsqueeze(0)
 
     def embed_faces(self, image, boxes):
         if not boxes:
             return []
 
-        tensors = [
-            self.preprocess_face(image, box)
+        crops = [
+            self._face_crop(image, box)
             for box in boxes
         ]
-        batch = torch.cat(tensors, dim=0).to(self.device)
+        return self.embed_crops(crops)
+
+    def embed_lfw_path(self, image_path):
+        with Image.open(image_path) as image:
+            aligned_image = image.convert("RGB")
+        return self.embed_crops([aligned_image])[0]
+
+    def embed_crops(self, crops):
+        tensors = [
+            self.transform(crop)
+            for crop in crops
+        ]
+        batch = torch.stack(tensors, dim=0).to(self.device)
         with torch.inference_mode():
             embeddings = self.model(batch).cpu().numpy()
         return embeddings
 
     def recognize_embedding(self, embedding, gallery):
-        names = gallery.list_names()
+        names = []
+        for name in gallery.list_names():
+            stored_embeddings = gallery.get_embeddings(name)
+            if stored_embeddings is not None and len(stored_embeddings) > 0:
+                names.append(name)
         if not names:
             return {
                 "identity": "Unknown",
@@ -142,10 +122,10 @@ class FaceService:
                 "confidence_type": "distance-derived unknown-score",
                 "calibrated_probability": False,
                 "status": "Unknown",
-                "alert": "No enrolled identities are available.",
+                "alert": "No identities are enrolled for this model; re-enroll a face.",
             }
 
-        best_name = "Unknown"
+        nearest_name = None
         best_distance = float("inf")
 
         for name in names:
@@ -156,9 +136,10 @@ class FaceService:
             distance = float(np.min(distances))
             if distance < best_distance:
                 best_distance = distance
-                best_name = name
+                nearest_name = name
 
         if best_distance <= self.threshold:
+            identity = nearest_name
             confidence = max(
                 0.0,
                 min(
@@ -169,6 +150,7 @@ class FaceService:
             confidence_type = "distance-derived recognized-match score"
             status = "Recognized"
         else:
+            identity = "Unknown"
             confidence = max(
                 0.0,
                 min(
@@ -179,10 +161,10 @@ class FaceService:
             )
             confidence_type = "distance-derived unknown-score"
             status = "Unknown"
-            best_name = "Unknown"
 
         return {
-            "identity": best_name,
+            "identity": identity,
+            "nearest_identity": nearest_name,
             "distance": round(best_distance, 6),
             "confidence": round(confidence, 2),
             "confidence_type": confidence_type,

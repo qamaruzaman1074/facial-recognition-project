@@ -1,5 +1,6 @@
 """LFW image datasets, identity-aware batches, and verification-pair loading."""
 
+import math
 import random
 from pathlib import Path
 
@@ -9,33 +10,77 @@ from torch.utils.data import Dataset, Sampler
 from torchvision.transforms import (
     ColorJitter,
     Compose,
+    Normalize,
+    RandomAffine,
+    RandomGrayscale,
     RandomHorizontalFlip,
     Resize,
     ToTensor,
 )
+
+DEFAULT_IMAGE_SIZE = 112
+DEFAULT_NORMALIZATION = {
+    "mean": [0.5, 0.5, 0.5],
+    "std": [0.5, 0.5, 0.5],
+}
 
 
 def image_path(image_root, person, number):
     return Path(image_root) / person / f"{person}_{int(number):04d}.jpg"
 
 
-def image_transform(image_size, training=False):
+def image_transform(
+    image_size=DEFAULT_IMAGE_SIZE,
+    training=False,
+    normalization=None,
+):
+    normalization = (
+        DEFAULT_NORMALIZATION
+        if normalization is None
+        else normalization
+    )
+    if not {"mean", "std"} <= set(normalization):
+        raise ValueError("Image normalization must define mean and std.")
+    mean = tuple(float(value) for value in normalization["mean"])
+    std = tuple(float(value) for value in normalization["std"])
+    if (
+        image_size <= 0
+        or len(mean) != 3
+        or len(std) != 3
+        or any(not math.isfinite(value) for value in mean + std)
+        or any(value <= 0 for value in std)
+    ):
+        raise ValueError(
+            "Image size must be positive; normalization requires three finite "
+            "means and positive standard deviations."
+        )
+
     transforms = [Resize((image_size, image_size))]
     if training:
         transforms.extend((
             RandomHorizontalFlip(p=0.5),
+            RandomAffine(
+                degrees=5,
+                translate=(0.03, 0.03),
+                scale=(0.95, 1.05),
+            ),
             ColorJitter(brightness=0.12, contrast=0.12),
+            RandomGrayscale(p=0.05),
         ))
-    transforms.append(ToTensor())
+    transforms.extend((
+        ToTensor(),
+        Normalize(mean=mean, std=std),
+    ))
     return Compose(transforms)
 
 
 class LFWImageDataset(Dataset):
     """Load individual face images with identity labels."""
 
-    def __init__(self, people, image_root, transform):
+    def __init__(self, people, image_root, transform, face_preprocessor=None):
         self.image_root = Path(image_root)
         self.transform = transform
+        self.face_preprocessor = face_preprocessor
         self.people = []
         self.samples = []
         self.indices_by_identity = {}
@@ -63,8 +108,12 @@ class LFWImageDataset(Dataset):
 
     def __getitem__(self, index):
         path, label = self.samples[index]
-        with Image.open(path) as image:
-            tensor = self.transform(image.convert("RGB"))
+        if self.face_preprocessor is None:
+            with Image.open(path) as image:
+                image = image.convert("RGB")
+        else:
+            image = self.face_preprocessor.crop_lfw_path(path)
+        tensor = self.transform(image)
         return tensor, label
 
 
@@ -75,17 +124,31 @@ class IdentityBatchSampler(Sampler):
         self,
         dataset,
         identities_per_batch=16,
-        images_per_identity=2,
+        images_per_identity=3,
         batches_per_epoch=None,
         seed=42,
     ):
-        self.identity_indices = {
-            label: indices
-            for label, indices in dataset.indices_by_identity.items()
-            if len(indices) >= images_per_identity
-        }
+        if identities_per_batch < 2 or images_per_identity < 2:
+            raise ValueError("Batches require at least two identities and two images each.")
+        available = dataset.indices_by_identity
+        effective_images_per_identity = images_per_identity
+        while effective_images_per_identity >= 2:
+            identity_indices = {
+                label: indices
+                for label, indices in available.items()
+                if len(indices) >= effective_images_per_identity
+            }
+            if len(identity_indices) >= identities_per_batch:
+                break
+            effective_images_per_identity -= 1
+        if effective_images_per_identity < 2:
+            raise ValueError(
+                f"Need at least {identities_per_batch} identities with two images each."
+            )
+        self.identity_indices = identity_indices
         self.identities_per_batch = identities_per_batch
-        self.images_per_identity = images_per_identity
+        self.images_per_identity = effective_images_per_identity
+        self.requested_images_per_identity = images_per_identity
         self.seed = seed
         self.epoch = 0
         if len(self.identity_indices) < identities_per_batch:
@@ -121,19 +184,26 @@ class IdentityBatchSampler(Sampler):
 class VerificationPairDataset(Dataset):
     """Load same-person and different-person verification pairs."""
 
-    def __init__(self, pairs, transform):
+    def __init__(self, pairs, transform, face_preprocessor=None):
         self.pairs = pairs
         self.transform = transform
+        self.face_preprocessor = face_preprocessor
 
     def __len__(self):
         return len(self.pairs)
 
     def __getitem__(self, index):
         first_path, second_path, same_person = self.pairs[index]
-        with Image.open(first_path) as first_image:
-            first = self.transform(first_image.convert("RGB"))
-        with Image.open(second_path) as second_image:
-            second = self.transform(second_image.convert("RGB"))
+        if self.face_preprocessor is None:
+            with Image.open(first_path) as first_image:
+                first_image = first_image.convert("RGB")
+            with Image.open(second_path) as second_image:
+                second_image = second_image.convert("RGB")
+        else:
+            first_image = self.face_preprocessor.crop_lfw_path(first_path)
+            second_image = self.face_preprocessor.crop_lfw_path(second_path)
+        first = self.transform(first_image)
+        second = self.transform(second_image)
         return first, second, int(same_person)
 
 
