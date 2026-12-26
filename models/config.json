@@ -1,19 +1,28 @@
 {
-  "architecture": "EmbeddingNetwork",
-  "model_fingerprint": "827da0aec1ec9d1798348cc391696fdb0f9458195ccac15a6b16e48aa517efaf",
+  "architecture": "resnet18_arcface_scratch_v1",
   "embedding_dim": 128,
-  "triplet_margin": 0.2,
   "input_size": [
-    64,
-    64
+    112,
+    112
   ],
+  "normalization": {
+    "mean": [
+      0.0,
+      0.0,
+      0.0
+    ],
+    "std": [
+      1.0,
+      1.0,
+      1.0
+    ]
+  },
   "preprocessing": {
-    "pipeline_id": "yunet-largest-face-tight-crop-v1",
+    "pipeline_id": "yunet-five-point-aligned-v1",
     "detector": "OpenCV YuNet",
-    "detector_model": "models/face_detection_yunet_2023mar.onnx",
-    "lfw_face_selection": "largest bounding-box area",
-    "crop": "tight clipped bounding box",
-    "training_augmentation": "horizontal flip and mild color jitter"
+    "alignment": "five-point similarity transform to 112x112 template",
+    "aligned_image_root": "data/lfw/aligned",
+    "pixel_scaling": "model maps [0, 1] input to [-1, 1]"
   },
   "color_mode": "RGB",
   "pixel_range": [
@@ -22,76 +31,138 @@
   ],
   "embedding_normalization": "L2",
   "distance_metric": "euclidean",
-  "recognition_threshold": 0.4,
-  "same_person_if_distance_at_most": 0.4,
-  "threshold_selection": "fixed configured threshold; not selected on test data",
-  "validation_pair_balanced_accuracy": 0.6144067796610169,
-  "best_validation_roc_auc": 0.7418126975007182,
-  "best_epoch": 6,
-  "training_split": "peopleTrain.csv, identity-wise holdout of peopleDevTrain.csv",
-  "validation_split": "peopleValidation.csv, identity-wise holdout of peopleDevTrain.csv",
-  "test_split": "peopleDevTest.csv and official DevTest verification pairs",
+  "recognition_threshold": 0.5545821189880371,
+  "same_person_if_distance_at_most": 0.5545821189880371,
+  "threshold_selection": {
+    "method": "maximum identity-disjoint validation balanced accuracy",
+    "tie_break": "lower FAR, then lower threshold",
+    "data": "peopleValidation.csv pairs only",
+    "independent_test_used": false
+  },
+  "validation_pair_balanced_accuracy": 0.6922348484848484,
+  "epochs": 10,
+  "best_epoch": 10,
+  "best_validation_roc_auc": 0.7230221246556474,
+  "training_split": "peopleTrain.csv identities only",
+  "validation_split": "peopleValidation.csv identities only",
+  "test_split": "untouched; not read during training",
   "validation_fraction": 0.1,
   "split_random_state": 42,
-  "epochs": 11,
-  "max_epochs": 30,
-  "early_stopping_patience": 5,
-  "training_batches_per_epoch": 100,
-  "validation_batches_per_epoch": 25,
-  "batch_size": 32,
-  "mining_strategy": "semi-hard",
-  "optimizer": "Adam",
-  "learning_rate": 0.001,
-  "training_losses": [
-    0.19410135257946,
-    0.182938330565164,
-    0.1810119823609736,
-    0.17842550342829022,
-    0.17410114786764758,
-    0.17398931299071763,
-    0.1709009536579799,
-    0.17084201374210609,
-    0.16166640058461393,
-    0.16627829508722422,
-    0.16326982783881466
+  "seed": 42,
+  "optimizer": "SGD with momentum",
+  "learning_rate": 0.01,
+  "arcface_margin": 0.3,
+  "batch_size": 64,
+  "min_images_per_identity": 2,
+  "history": [
+    {
+      "epoch": 1,
+      "training_loss": 9.763958019214671,
+      "validation_roc_auc": 0.5028660181359045,
+      "validation_accuracy": 0.5179924242424242,
+      "validation_balanced_accuracy": 0.5179924242424242,
+      "learning_rate": 0.0028160218593955913
+    },
+    {
+      "epoch": 2,
+      "training_loss": 10.462005112197373,
+      "validation_roc_auc": 0.5833118112947658,
+      "validation_accuracy": 0.5729166666666666,
+      "validation_balanced_accuracy": 0.5729166666666666,
+      "learning_rate": 0.0076319367604668125
+    },
+    {
+      "epoch": 3,
+      "training_loss": 13.16441855587802,
+      "validation_roc_auc": 0.5614382460973371,
+      "validation_accuracy": 0.5643939393939394,
+      "validation_balanced_accuracy": 0.5643939393939394,
+      "learning_rate": 0.009999939192342702
+    },
+    {
+      "epoch": 4,
+      "training_loss": 15.834634917122978,
+      "validation_roc_auc": 0.6002101985766759,
+      "validation_accuracy": 0.6003787878787878,
+      "validation_balanced_accuracy": 0.6003787878787878,
+      "learning_rate": 0.00949409235858888
+    },
+    {
+      "epoch": 5,
+      "training_loss": 15.508022203550233,
+      "validation_roc_auc": 0.6510811237373737,
+      "validation_accuracy": 0.6287878787878788,
+      "validation_balanced_accuracy": 0.6287878787878788,
+      "learning_rate": 0.008098139378036058
+    },
+    {
+      "epoch": 6,
+      "training_loss": 15.297356123452658,
+      "validation_roc_auc": 0.6276113406795225,
+      "validation_accuracy": 0.625,
+      "validation_balanced_accuracy": 0.625,
+      "learning_rate": 0.006088565858722504
+    },
+    {
+      "epoch": 7,
+      "training_loss": 14.995500816093696,
+      "validation_roc_auc": 0.6875466310835628,
+      "validation_accuracy": 0.6685606060606061,
+      "validation_balanced_accuracy": 0.6685606060606061,
+      "learning_rate": 0.0038633924819501068
+    },
+    {
+      "epoch": 8,
+      "training_loss": 14.693633362487121,
+      "validation_roc_auc": 0.7121032770890725,
+      "validation_accuracy": 0.6931818181818182,
+      "validation_balanced_accuracy": 0.6931818181818181,
+      "learning_rate": 0.001863342124949197
+    },
+    {
+      "epoch": 9,
+      "training_loss": 14.423067585452573,
+      "validation_roc_auc": 0.72138286271809,
+      "validation_accuracy": 0.6922348484848485,
+      "validation_balanced_accuracy": 0.6922348484848485,
+      "learning_rate": 0.0004845492899317187
+    },
+    {
+      "epoch": 10,
+      "training_loss": 14.201078865554306,
+      "validation_roc_auc": 0.7230221246556474,
+      "validation_accuracy": 0.6922348484848485,
+      "validation_balanced_accuracy": 0.6922348484848484,
+      "learning_rate": 1.0080765729826684e-07
+    }
   ],
-  "validation_losses": [
-    0.18846356170368672,
-    0.17892258520465654,
-    0.1702314981039445,
-    0.16448949818062572,
-    0.17238166924518875,
-    0.1638199952229592,
-    0.16180061818478336,
-    0.1699943110807655,
-    0.16442679341944477,
-    0.16484262085542445,
-    0.1627296895289298
-  ],
-  "training_triplet_accuracies": [
-    0.9805825242718447,
-    0.9877204030226701,
-    0.9801010739102969,
-    0.9782128197031892,
-    0.9820245979186376,
-    0.9803921568627451,
-    0.9795461808884628,
-    0.9794871794871794,
-    0.9820109219402505,
-    0.9784635165541626,
-    0.9815474263515701
-  ],
-  "validation_roc_aucs": [
-    0.6406205113473139,
-    0.6706406205113473,
-    0.7053289284688308,
-    0.7145216891697788,
-    0.7014507325481184,
-    0.7418126975007182,
-    0.7368572249353633,
-    0.7342717609882218,
-    0.7265153691467969,
-    0.723786268313703,
-    0.7280235564492961
-  ]
+  "checkpoint_format_version": 1,
+  "model_fingerprint": "52fa241f77c86d9309ae0a2243bea8dcb7a6181500967b2291deb8838594bae0",
+  "checkpoint_metadata": {
+    "checkpoint_format_version": 1,
+    "architecture": "resnet18_arcface_scratch_v1",
+    "embedding_dim": 128,
+    "input_size": [
+      112,
+      112
+    ],
+    "normalization": {
+      "mean": [
+        0.0,
+        0.0,
+        0.0
+      ],
+      "std": [
+        1.0,
+        1.0,
+        1.0
+      ]
+    },
+    "preprocessing_pipeline_id": "yunet-five-point-aligned-v1",
+    "epochs": 10,
+    "best_epoch": 10,
+    "best_validation_roc_auc": 0.7230221246556474,
+    "recognition_threshold": 0.5545821189880371,
+    "model_fingerprint": "52fa241f77c86d9309ae0a2243bea8dcb7a6181500967b2291deb8838594bae0"
+  }
 }

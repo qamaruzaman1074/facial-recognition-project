@@ -2,32 +2,37 @@
   "test_split": "matchpairsDevTest.csv and mismatchpairsDevTest.csv",
   "test_pairs": 1000,
   "test_identities": 963,
-  "model_fingerprint": "827da0aec1ec9d1798348cc391696fdb0f9458195ccac15a6b16e48aa517efaf",
-  "recognition_threshold": 0.4,
+  "model_fingerprint": "52fa241f77c86d9309ae0a2243bea8dcb7a6181500967b2291deb8838594bae0",
+  "recognition_threshold": 0.5545821189880371,
   "decision_rule": "Recognized when distance <= configured threshold; else Unknown",
-  "threshold_source": "fixed configured threshold; not selected on test data",
-  "accuracy": 0.616,
-  "balanced_accuracy": 0.616,
-  "precision": 0.7416666666666667,
-  "recall": 0.356,
-  "f1_score": 0.4810810810810811,
-  "roc_auc": 0.7590399999999999,
-  "false_accept_rate": 0.124,
-  "false_reject_rate": 0.644,
-  "equal_error_rate": 0.30500000000000005,
-  "unknown_predictions": 760,
+  "threshold_source": {
+    "method": "maximum identity-disjoint validation balanced accuracy",
+    "tie_break": "lower FAR, then lower threshold",
+    "data": "peopleValidation.csv pairs only",
+    "independent_test_used": false
+  },
+  "accuracy": 0.725,
+  "balanced_accuracy": 0.725,
+  "precision": 0.7227722772277227,
+  "recall": 0.73,
+  "f1_score": 0.7263681592039801,
+  "roc_auc": 0.776184,
+  "false_accept_rate": 0.28,
+  "false_reject_rate": 0.27,
+  "equal_error_rate": 0.276,
+  "unknown_predictions": 495,
   "confusion_matrix_labels": [
     "Unknown/impostor",
     "Recognized/genuine"
   ],
   "confusion_matrix": [
     [
-      438,
-      62
+      360,
+      140
     ],
     [
-      322,
-      178
+      135,
+      365
     ]
   ]
 }
