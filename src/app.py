@@ -35,6 +35,7 @@ CONFIG_PATH = PROJECT_DIR / "models" / "config.json"
 GALLERY_DIR = PROJECT_DIR / "gallery"
 VIDEO_DIR = PROJECT_DIR / "results" / "videos"
 FRONTEND_DIR = PROJECT_DIR / "frontend"
+LFW_RAW_DIR = PROJECT_DIR / "data" / "lfw" / "lfw-deepfunneled"
 VIDEO_DIR.mkdir(parents=True, exist_ok=True)
 MAX_LFW_ENROLL_IMAGES = 50
 DEFAULT_CORS_ORIGINS = (
@@ -45,6 +46,10 @@ DEFAULT_CORS_ORIGINS = (
 
 class LFWEnrollmentRequest(BaseModel):
     image_numbers: List[int]
+
+
+class RecognitionThresholdRequest(BaseModel):
+    recognition_threshold: float
 
 
 @lru_cache(maxsize=1)
@@ -70,12 +75,17 @@ def lfw_image_path(identity, image_number):
     if image_number < 1 or image_number > counts[identity]:
         raise HTTPException(status_code=404, detail="LFW image number was not found.")
     identity_dir = (IMAGE_DIR / identity).resolve()
-    if identity_dir.parent != IMAGE_DIR.resolve():
+    raw_identity_dir = (LFW_RAW_DIR / identity).resolve()
+    if identity_dir.parent != IMAGE_DIR.resolve() or raw_identity_dir.parent != LFW_RAW_DIR.resolve():
         raise HTTPException(status_code=404, detail="LFW identity was not found.")
-    image_path = identity_dir / f"{identity}_{image_number:04d}.jpg"
-    if not image_path.is_file():
+    aligned_path = identity_dir / f"{identity}_{image_number:04d}.jpg"
+    if aligned_path.is_file():
+        return aligned_path
+    raw_path = raw_identity_dir / f"{identity}_{image_number:04d}.jpg"
+    if raw_path.is_file():
+        return raw_path
+    if not raw_path.is_file():
         raise HTTPException(status_code=404, detail="LFW image file is missing.")
-    return image_path
 
 
 def find_ffmpeg():
@@ -171,6 +181,24 @@ def health():
         "recognition_threshold": (
             face_service.threshold if face_service is not None else None
         ),
+    }
+
+
+@app.put("/settings/threshold")
+def set_recognition_threshold(request: RecognitionThresholdRequest):
+    threshold = float(request.recognition_threshold)
+    if not 0.0 <= threshold <= 2.0:
+        raise HTTPException(
+            status_code=400,
+            detail="Recognition threshold must be between 0.0 and 2.0.",
+        )
+    face_service = getattr(app.state, "face_service", None)
+    if face_service is None:
+        raise HTTPException(status_code=503, detail="The recognition model is not loaded.")
+    face_service.threshold = threshold
+    return {
+        "status": "updated",
+        "recognition_threshold": threshold,
     }
 
 

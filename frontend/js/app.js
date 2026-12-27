@@ -21,6 +21,7 @@
   let cameraStream = null;
   let socket = null;
   let cameraTimer = null;
+  let modelRecognitionThreshold = null;
 
   const $ = window.jQuery;
 
@@ -60,11 +61,49 @@
   function setRecognitionThreshold(data) {
     const threshold = data && data.model_loaded && data.recognition_threshold;
     if (typeof threshold === "number" && Number.isFinite(threshold)) {
-      $("#recognitionThresholdValue").text(String(threshold));
+      if (modelRecognitionThreshold === null) modelRecognitionThreshold = threshold;
+      const formatted = threshold.toFixed(6);
+      $("#recognitionThresholdValue").text(formatted);
+      $("#recognitionThresholdLabel").text(formatted);
+      $("#recognitionThresholdInput").val(threshold);
+      $("#recognitionThresholdInput, #resetRecognitionThreshold").prop("disabled", false);
     } else {
       $("#recognitionThresholdValue").text("Unavailable");
     }
   }
+
+  async function updateRecognitionThreshold(threshold) {
+    const numericThreshold = Number(threshold);
+    if (!Number.isFinite(numericThreshold)) return;
+    $("#recognitionThresholdLabel").text(numericThreshold.toFixed(6));
+    try {
+      const data = await apiRequest("/settings/threshold", {
+        method: "PUT",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ recognition_threshold: numericThreshold })
+      });
+      setRecognitionThreshold({
+        model_loaded: true,
+        recognition_threshold: data.recognition_threshold
+      });
+      toast(`Recognition threshold updated to ${data.recognition_threshold.toFixed(6)}.`, "success");
+    } catch (error) {
+      showAlert(error.message, "danger");
+      await checkBackend();
+    }
+  }
+
+  $("#recognitionThresholdInput").on("input", function () {
+    $("#recognitionThresholdLabel").text(Number($(this).val()).toFixed(6));
+  });
+  $("#recognitionThresholdInput").on("change", function () {
+    updateRecognitionThreshold($(this).val());
+  });
+  $("#resetRecognitionThreshold").on("click", function () {
+    if (modelRecognitionThreshold === null) return;
+    $("#recognitionThresholdInput").val(modelRecognitionThreshold);
+    updateRecognitionThreshold(modelRecognitionThreshold);
+  });
 
   async function checkBackend() {
     try {

@@ -94,9 +94,18 @@ class FaceService:
         return self.embed_crops(crops)
 
     def embed_lfw_path(self, image_path):
-        with Image.open(image_path) as image:
-            aligned_image = image.convert("RGB")
-        return self.embed_crops([aligned_image])[0]
+        image = cv2.imread(str(image_path), cv2.IMREAD_COLOR)
+        if image is None:
+            raise ValueError(f"LFW image is not readable: {image_path}")
+        boxes = self.detect_faces(image)
+        if not boxes:
+            raise ValueError(f"No face detected in LFW image: {image_path}")
+        box = max(
+            boxes,
+            key=lambda detected: detected[2] * detected[3],
+        )
+        aligned = self._face_crop(image, box)
+        return self.embed_crops([aligned])[0]
 
     def embed_crops(self, crops):
         tensors = [
