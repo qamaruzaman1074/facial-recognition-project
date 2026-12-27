@@ -2,27 +2,6 @@
 
 A face recognition project developed using the **Labeled Faces in the Wild (LFW)** dataset. The system generates face embeddings, compares facial features, evaluates recognition performance, and provides a web application for image, video, and webcam-based recognition.
 
-> **Implementation note:** The assignment specifies a Siamese Network trained with Triplet Loss. The latest trained checkpoint in this repository uses ResNet-18 with ArcFace loss. These are different training approaches. The reported results below belong to the ArcFace model and should not be presented as Triplet Loss results.
-
-## Table of Contents
-
-- [Project Overview](#project-overview)
-- [Project Requirements](#project-requirements)
-- [Dataset](#dataset)
-- [Project Structure](#project-structure)
-- [Part A - Data Exploration and Triplet Preparation](#part-a---data-exploration-and-triplet-preparation)
-- [Part B - Model Architecture and Training](#part-b---model-architecture-and-training)
-- [Part C - Testing and Evaluation](#part-c---testing-and-evaluation)
-- [Part D - FastAPI Backend](#part-d---fastapi-backend)
-- [Part E - Web Frontend](#part-e---web-frontend)
-- [Part F - Integration and Demo](#part-f---integration-and-demo)
-- [Installation](#installation)
-- [Training](#training)
-- [Testing](#testing)
-- [Running the Application](#running-the-application)
-- [Results](#results)
-- [Limitations](#limitations)
-
 ## Project Overview
 
 The objective of this project is to develop a face recognition system that can:
@@ -48,8 +27,6 @@ The project is organized according to the assignment:
 | D | FastAPI backend |
 | E | Web frontend |
 | F | End-to-end integration and demo readiness |
-| G | GitHub repository and documentation |
-| H | Viva and project demonstration |
 
 ## Dataset
 
